@@ -15,6 +15,10 @@ const currentCommit = __COMMIT__
 const activeVersion = ref(`@${currentCommit}`)
 const publishedVersions = ref<string[]>()
 const expanded = ref(false)
+const githubToken = import.meta.env.VITE_GITHUB_TOKEN?.trim()
+const githubHeaders = githubToken
+  ? { Authorization: `token ${githubToken}` }
+  : undefined
 
 async function toggle() {
   expanded.value = !expanded.value
@@ -62,31 +66,61 @@ onMounted(async () => {
 })
 
 async function fetchVersions(): Promise<string[]> {
-  const res = await fetch(
-    `https://api.github.com/repos/vuejs/core/releases?per_page=100`
-  )
-  const releases: any[] = await res.json()
-  const versions = releases.map(r =>
-    /^v/.test(r.tag_name) ? r.tag_name.slice(1) : r.tag_name
-  )
-  // if the latest version is a pre-release, list all current pre-releases
-  // otherwise filter out pre-releases
-  let isInPreRelease = versions[0].includes('-')
-  const filteredVersions: string[] = []
-  for (const v of versions) {
-    if (v.includes('-')) {
-      if (isInPreRelease) {
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/vuejs/core/releases?per_page=100`,
+      githubHeaders ? { headers: githubHeaders } : undefined
+    )
+    if (!res.ok) {
+      await logFetchVersionsError(res)
+      return []
+    }
+    const releases = await res.json()
+    if (!Array.isArray(releases)) {
+      console.warn(
+        `[sfc-playground] Unexpected releases response`,
+        releases
+      )
+      return []
+    }
+    const versions = releases.map(r =>
+      /^v/.test(r.tag_name) ? r.tag_name.slice(1) : r.tag_name
+    )
+    // if the latest version is a pre-release, list all current pre-releases
+    // otherwise filter out pre-releases
+    let isInPreRelease = versions[0]?.includes('-') ?? false
+    const filteredVersions: string[] = []
+    for (const v of versions) {
+      if (v.includes('-')) {
+        if (isInPreRelease) {
+          filteredVersions.push(v)
+        }
+      } else {
         filteredVersions.push(v)
+        isInPreRelease = false
       }
-    } else {
-      filteredVersions.push(v)
-      isInPreRelease = false
+      if (filteredVersions.length >= 30 || v === '3.0.10') {
+        break
+      }
     }
-    if (filteredVersions.length >= 30 || v === '3.0.10') {
-      break
-    }
+    return filteredVersions
+  } catch (error) {
+    console.warn(`[sfc-playground] Failed to fetch Vue versions`, error)
+    return []
   }
-  return filteredVersions
+}
+
+async function logFetchVersionsError(res: Response) {
+  let detail = ''
+  try {
+    detail = await res.text()
+  } catch {
+    // ignore body read errors
+  }
+  const suffix = detail ? ` - ${detail}` : ''
+  console.warn(
+    `[sfc-playground] Failed to fetch Vue versions (${res.status})${suffix}`
+  )
 }
 </script>
 
